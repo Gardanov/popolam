@@ -102,6 +102,8 @@ fieldset{border:0;padding:0;min-width:0}
 .step{display:flex;border-radius:12px;background:var(--leaf-wash)}
 .step button{width:44px;height:44px;font-size:22px}
 .part .in{width:124px;min-height:44px;text-align:right}
+.left{display:block;margin:6px 0 10px;color:var(--soft);font-size:15px}
+[hidden]{display:none!important}
 .err{color:var(--bad);font-weight:500}
 .err:empty{display:none}
 .danger{color:var(--bad);min-height:48px;font-weight:600}

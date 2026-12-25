@@ -22,6 +22,8 @@ const plain = minor => String(minor / 100).replace('.', ',');
 const member = id => S.members.find(m => m.id === id);
 const color = id => FRUIT[S.members.findIndex(m => m.id === id) % FRUIT.length];
 const nameOf = id => id === S.me ? 'Ты' : member(id).name;
+const paidText = e => { const ids = Object.keys(e.paid).map(Number); return ids.length === 1 ? (ids[0] === S.me ? 'ты' : member(ids[0]).name) : ids.length === 2 ? ids.sort(a => a === S.me ? -1 : 1).map(id => id === S.me ? 'ты' : member(id).name).join(' и ') : ids.length + ' чел.'; };
+const low = t => t[0].toLowerCase() + t.slice(1);
 const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? b : c;
 
 async function call(action, body = {}) {
@@ -86,7 +88,7 @@ function expensesView() {
     const sum = es.reduce((a, e) => a + (e.kind === 'expense' ? e.rub : 0), 0);
     return `<h2 class="day" style="font-family:inherit">${esc(dayName(d))}${sum ? `<span>${money(sum)}</span>` : ''}</h2><div class="list">` + es.map(e => {
       const ids = Object.keys(e.weights).map(Number), back = e.kind === 'transfer';
-      const who = e.payer === S.me ? 'Оплата: ты' : 'Оплата: ' + esc(member(e.payer).name);
+      const who = 'Оплата: ' + esc(paidText(e));
       const sub = back ? `${esc(nameOf(e.payer))} → ${esc(nameOf(ids[0]))}` : `${who}, ${ids.length === 1 ? 'за ' + (ids[0] === S.me ? 'тебя' : esc(member(ids[0]).name)) : 'на ' + ids.length}`;
       return `<button class="row" data-edit="${e.id}"><span class="pic" aria-hidden="true">${back ? '🤝' : CATS[e.category][0]}</span><span class="mid"><b>${esc(e.title)}</b><small>${sub}</small></span><span class="sum">${money(e.amount, e.currency)}${e.currency === 'RUB' ? '' : `<small>${money(e.rub)}</small>`}</span></button>`;
     }).join('') + '</div>';
@@ -126,6 +128,8 @@ function expenseSheet(src) {
   const d = { kind: src.kind || 'expense', payer: src.payer || S.me, category: src.category || 'other', mode: src.mode || 'shares',
     w: Object.fromEntries(S.members.map(m => [m.id, src.weights ? Number(src.weights[m.id] || 0) : 1])) };
   if (d.mode === 'exact') Object.keys(d.w).forEach(k => { d.w[k] = d.w[k] ? plain(d.w[k]) : ''; });
+  const many = src.paid && Object.keys(src.paid).length > 1;
+  d.paid = many ? Object.fromEntries(S.members.map(m => [m.id, src.paid[m.id] ? plain(src.paid[m.id]) : ''])) : null;
   const nonce = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
   const chips = (key, cur, list) => `<div class="chips" role="radiogroup">${list.map(m => `<button type="button" class="chip" role="radio" aria-checked="${m.id === cur}" data-${key}="${m.id}">${esc(nameOf(m.id))}</button>`).join('')}</div>`;
   const receiver = () => Number(Object.keys(d.w).find(k => Number(d.w[k]) > 0)) || 0;
@@ -135,7 +139,7 @@ function expenseSheet(src) {
     ${back ? '' : `<div><label for="f-title">На что</label><input class="in" id="f-title" maxlength="80" autocomplete="off" placeholder="Ужин у моря" value="${esc(src.title || '')}"></div>
     <div class="cats" role="radiogroup" aria-label="Категория">${Object.entries(CATS).map(([k, [e, n]]) => `<button type="button" role="radio" aria-checked="${k === d.category}" aria-label="${n}" data-cat="${k}">${e}</button>`).join('')}</div>`}
     <fieldset><legend>${back ? 'Кто вернул' : 'Кто платил'}</legend><div id="f-payer"></div></fieldset>
-    <fieldset><legend>${back ? 'Кому' : 'На кого делим'}</legend><div id="f-split"></div></fieldset>
+    <fieldset><legend>${back ? 'Кому' : 'За кого'}</legend><div id="f-split"></div></fieldset>
     <div><label for="f-day">Дата</label><input class="in" type="date" id="f-day" max="${S.today}" value="${src.day || S.today}"></div>
     <p class="err" role="alert"></p>
     <button class="main wide">${old ? 'Сохранить' : back ? 'Записать возврат' : 'Добавить расход'}</button>
@@ -143,28 +147,36 @@ function expenseSheet(src) {
   const form = sheet.firstElementChild, $ = q => form.querySelector(q), err = $('.err');
 
   const total = () => toMinor($('#f-amount').value);
+  const rest = part => total() - S.members.reduce((a, m) => a + toMinor(part[m.id]), 0);
+  const restText = (left, cur) => !total() ? 'Сначала введи сумму чека' : left > 0 ? `Осталось распределить ${money(left, cur)}` : left < 0 ? `Лишние ${money(-left, cur)}` : 'Всё сходится';
   function hint() {
     if (back) return;
     const cur = $('#f-cur').value;
+    if (d.paid) $('#f-owed').textContent = restText(rest(d.paid), cur);
     if (d.mode === 'exact') {
-      const left = total() - S.members.reduce((a, m) => a + toMinor(d.w[m.id]), 0);
-      $('#f-left').textContent = !total() ? '' : left > 0 ? `Осталось распределить ${money(left, cur)}` : left < 0 ? `Лишние ${money(-left, cur)}` : 'Всё сходится';
+      const left = rest(d.w);
+      $('#f-left').textContent = restText(left, cur);
+      $('[data-even]').hidden = !(total() && left > 0);
       return;
     }
     const sum = S.members.reduce((a, m) => a + d.w[m.id], 0);
     S.members.forEach(m => { $(`[data-part="${m.id}"]`).textContent = d.w[m.id] ? `${d.w[m.id]} ${plural(d.w[m.id], 'доля', 'доли', 'долей')}${total() ? ', ' + money(Math.round(total() * d.w[m.id] / sum), cur) : ''}` : 'Не участвует'; });
   }
+  const sums = (key, part) => S.members.map(m => `<div class="part"><i class="dot" style="--c:${color(m.id)}"></i><span class="mid"><b>${esc(nameOf(m.id))}</b></span><input class="in" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="${key === 'paid' ? 'Оплата' : 'Сумма'}: ${esc(nameOf(m.id))}" data-${key}="${m.id}" value="${esc(part[m.id])}"></div>`).join('');
   function draw() {
-    $('#f-payer').innerHTML = chips('payer', d.payer, S.members);
+    $('#f-payer').innerHTML = chips('payer', d.paid ? 0 : d.payer, S.members);
+    if (!back) {
+      $('#f-payer').firstElementChild.insertAdjacentHTML('beforeend', `<button type="button" class="chip" role="radio" aria-checked="${!!d.paid}" data-many>Несколько</button>`);
+      if (d.paid) $('#f-payer').insertAdjacentHTML('beforeend', `<div class="parts">${sums('paid', d.paid)}</div><small class="left" id="f-owed" role="status"></small>`);
+    }
     if (back) { $('#f-split').innerHTML = chips('to', receiver(), S.members.filter(m => m.id !== d.payer)); return; }
     $('#f-split').innerHTML = `<div class="seg" role="radiogroup" aria-label="Способ деления"><button type="button" role="radio" aria-checked="${d.mode === 'shares'}" data-mode="shares">Долями</button><button type="button" role="radio" aria-checked="${d.mode === 'exact'}" data-mode="exact">Суммами</button></div><div class="parts">` +
-      S.members.map(m => d.mode === 'shares'
-        ? `<div class="part"><button type="button" class="tick" role="checkbox" aria-checked="${d.w[m.id] > 0}" aria-label="${esc(nameOf(m.id))}" data-tick="${m.id}" style="--c:${color(m.id)}"><i><svg viewBox="0 0 16 16" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.3 3.3L13 5"/></svg></i></button><span class="mid"><b>${esc(nameOf(m.id))}</b><small data-part="${m.id}"></small></span><span class="step"><button type="button" data-step="-1" data-id="${m.id}" aria-label="Меньше">−</button><button type="button" data-step="1" data-id="${m.id}" aria-label="Больше">+</button></span></div>`
-        : `<div class="part"><i class="dot" style="--c:${color(m.id)}"></i><span class="mid"><b>${esc(nameOf(m.id))}</b></span><input class="in" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Сумма: ${esc(nameOf(m.id))}" data-exact="${m.id}" value="${esc(d.w[m.id])}"></div>`).join('') + '</div>' + (d.mode === 'exact' ? '<small id="f-left" role="status"></small>' : '');
+      (d.mode === 'exact' ? sums('exact', d.w) : S.members.map(m => `<div class="part"><button type="button" class="tick" role="checkbox" aria-checked="${d.w[m.id] > 0}" aria-label="${esc(nameOf(m.id))}" data-tick="${m.id}" style="--c:${color(m.id)}"><i><svg viewBox="0 0 16 16" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.3 3.3L13 5"/></svg></i></button><span class="mid"><b>${esc(nameOf(m.id))}</b><small data-part="${m.id}"></small></span><span class="step"><button type="button" data-step="-1" data-id="${m.id}" aria-label="Меньше">−</button><button type="button" data-step="1" data-id="${m.id}" aria-label="Больше">+</button></span></div>`).join('')) + '</div>' + (d.mode === 'exact' ? '<small class="left" id="f-left" role="status"></small><button type="button" class="quiet wide" data-even hidden>Остаток поровну</button>' : '');
     hint();
   }
   form.addEventListener('input', e => {
     if (e.target.dataset.exact) d.w[e.target.dataset.exact] = e.target.value;
+    if (e.target.dataset.paid) d.paid[e.target.dataset.paid] = e.target.value;
     err.textContent = '';
     hint();
   });
@@ -176,7 +188,14 @@ function expenseSheet(src) {
     if (x.cat) { d.category = x.cat; form.querySelectorAll('[data-cat]').forEach(q => q.setAttribute('aria-checked', q === b)); }
     if (x.payer) {
       d.payer = Number(x.payer);
+      d.paid = null;
       if (back && receiver() === d.payer) { const other = S.members.find(m => m.id !== d.payer); S.members.forEach(m => { d.w[m.id] = m === other ? 1 : 0; }); }
+      draw();
+    }
+    if ('many' in x && !d.paid) { d.paid = Object.fromEntries(S.members.map(m => [m.id, ''])); draw(); $('[data-paid]').focus(); }
+    if ('even' in x) {
+      const left = rest(d.w), n = S.members.length;
+      S.members.forEach((m, i) => { d.w[m.id] = plain(toMinor(d.w[m.id]) + Math.floor(left / n) + (i < left % n ? 1 : 0)); });
       draw();
     }
     if (x.to) { S.members.forEach(m => { d.w[m.id] = m.id === Number(x.to) ? 1 : 0; }); draw(); }
@@ -198,8 +217,11 @@ function expenseSheet(src) {
     const weights = Object.fromEntries(Object.entries(d.w).map(([k, v]) => [k, d.mode === 'exact' ? toMinor(v) / 100 : v]).filter(([, v]) => v > 0));
     if (!amount) { err.textContent = 'Введи сумму, например 2400 или 99,50.'; return $('#f-amount').focus(); }
     if (!Object.keys(weights).length) { err.textContent = back ? 'Выбери, кому вернули.' : 'Выбери, на кого делить расход.'; return; }
+    if (d.paid && rest(d.paid)) { err.textContent = `Кто платил: ${low(restText(rest(d.paid), cur))}.`; return; }
+    if (d.mode === 'exact' && rest(d.w)) { err.textContent = `За кого: ${low(restText(rest(d.w), cur))}.`; return; }
+    const paid = d.paid ? Object.fromEntries(Object.entries(d.paid).map(([k, v]) => [k, toMinor(v) / 100]).filter(([, v]) => v > 0)) : undefined;
     send('expense', { id: old ? old.id : undefined, nonce, kind: d.kind, title: back ? 'Возврат долга' : $('#f-title').value, category: d.category,
-      amount: amount / 100, currency: cur, payer: d.payer, mode: d.mode, weights, day: $('#f-day').value }, old ? 'Сохранено' : back ? 'Возврат записан' : 'Расход добавлен', $('.main'));
+      amount: amount / 100, currency: cur, payer: d.payer, paid, mode: d.mode, weights, day: $('#f-day').value }, old ? 'Сохранено' : back ? 'Возврат записан' : 'Расход добавлен', $('.main'));
   });
   draw();
   openSheet();
@@ -207,7 +229,7 @@ function expenseSheet(src) {
 }
 
 function settingsSheet() {
-  const meUsed = S.expenses.some(e => e.payer === S.me || e.weights[S.me]);
+  const meUsed = S.expenses.some(e => e.paid[S.me] || e.weights[S.me]);
   sheet.innerHTML = `<form class="form" novalidate><header><h2>Поездка</h2>${CLOSE}</header>
     <div><label for="s-title">Название</label><input class="in" id="s-title" maxlength="60" value="${esc(S.trip.title)}"></div>
     <div><label for="s-cur">Валюта новых расходов</label><select class="in" id="s-cur">${options(S.trip.currency)}</select><small style="color:var(--soft)">Итог всегда в рублях, по курсу ЦБ на день расхода.</small></div>

@@ -10,7 +10,7 @@ let tripCode = new URLSearchParams(location.search).get('trip') || tg.initDataUn
 let S = null, tab = 'expenses', loading = false;
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const money = (minor, cur = 'RUB') => {
+const money = (minor, cur = S.trip.currency) => {
   const a = Math.abs(minor), whole = String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+$)/g, '\u00a0'), f = a % 100;
   return (minor < 0 ? '−' : '') + whole + (f ? ',' + String(f).padStart(2, '0') : '') + '\u00a0' + ((S && S.symbols[cur]) || cur);
 };
@@ -85,36 +85,37 @@ const shortDay = iso => new Date(iso + 'T12:00').toLocaleDateString('ru-RU', { d
 const FINISH = '<button type="button" class="quiet wide finish" data-finish>Завершить поездку</button>';
 
 function expensesView() {
+  if (!S.trip.started) return `<div class="list empty" style="margin-top:14px"><b>Поездка ещё не началась</b>Напиши в чат «старт трип Таиланд баты» или начни её здесь.</div>`;
   if (!S.expenses.length) return `<div class="list empty" style="margin-top:14px"><b>Запиши первый расход</b>Скажи голосом в чате «ужин 2400, платил я» или добавь его здесь.</div>`;
   const days = new Map();
   S.expenses.forEach(e => days.set(e.day, [...(days.get(e.day) || []), e]));
   return [...days].map(([d, es]) => {
-    const sum = es.reduce((a, e) => a + (e.kind === 'expense' ? e.rub : 0), 0);
+    const sum = es.reduce((a, e) => a + (e.kind === 'expense' ? e.base : 0), 0);
     return `<h2 class="day" style="font-family:inherit">${esc(dayName(d))}${sum ? `<span>${money(sum)}</span>` : ''}</h2><div class="list">` + es.map(e => {
       const ids = Object.keys(e.weights).map(Number), back = e.kind === 'transfer';
       const who = 'Оплата: ' + esc(paidText(e));
       const sub = back ? `${esc(nameOf(e.payer))} → ${esc(nameOf(ids[0]))}` : `${who}, ${ids.length === 1 ? 'за ' + (ids[0] === S.me ? 'тебя' : esc(member(ids[0]).name)) : 'на ' + ids.length}`;
-      return `<button class="row" data-edit="${e.id}"><span class="pic" aria-hidden="true">${back ? '🤝' : CATS[e.category][0]}</span><span class="mid"><b>${esc(e.title)}</b><small>${sub}</small></span><span class="sum">${money(e.amount, e.currency)}${e.currency === 'RUB' ? '' : `<small>${money(e.rub)}</small>`}</span></button>`;
+      return `<button class="row" data-edit="${e.id}"><span class="pic" aria-hidden="true">${back ? '🤝' : CATS[e.category][0]}</span><span class="mid"><b>${esc(e.title)}</b><small>${sub}</small></span><span class="sum">${money(e.base)}${e.currency === S.trip.currency ? '' : `<small>${money(e.amount, e.currency)}</small>`}</span></button>`;
     }).join('') + '</div>';
   }).join('');
 }
 
 function balancesView() {
   const people = S.members.map(m => `<div class="row"><span class="pic face" style="--c:${color(m.id)}" aria-hidden="true">${esc([...m.name][0].toUpperCase())}</span><span class="mid"><b>${esc(m.name)}${m.id === S.me ? ' (ты)' : ''}</b><small>Оплачено ${money(m.paid)}</small></span><span class="sum ${m.net > 0 ? 'good' : m.net < 0 ? 'bad' : ''}">${m.net > 0 ? '+' : ''}${money(m.net)}</span></div>`).join('');
-  const debts = S.settle.map((x, i) => `<div class="debt"><p><span>${esc(nameOf(x.from))} → ${esc(nameOf(x.to))}</span><b>${money(x.rub)}</b></p><button class="quiet wide" data-settle="${i}">Отметить возврат</button></div>`).join('');
-  return `<h2 class="day" style="font-family:inherit">Участники</h2><div class="list">${people}</div>${debts ? `<h2 class="day" style="font-family:inherit">Как рассчитаться</h2>${debts}` : ''}${S.trip.finished ? '' : FINISH}`;
+  const debts = S.settle.map((x, i) => `<div class="debt"><p><span>${esc(nameOf(x.from))} → ${esc(nameOf(x.to))}</span><b>${money(x.base)}</b></p><button class="quiet wide" data-settle="${i}">Отметить возврат</button></div>`).join('');
+  return `<h2 class="day" style="font-family:inherit">Участники</h2><div class="list">${people}</div>${debts ? `<h2 class="day" style="font-family:inherit">Как рассчитаться</h2>${debts}` : ''}${S.trip.finished || !S.trip.started ? '' : FINISH}`;
 }
 
 function statsView() {
   const es = S.expenses.filter(e => e.kind === 'expense');
   if (!es.length) return '<div class="list empty" style="margin-top:14px"><b>Итогов пока нет</b>Они появятся после первого расхода.</div>';
   const sum = (key, val) => es.reduce((a, e) => { const k = key(e); a[k] = (a[k] || 0) + val(e); return a; }, {});
-  const cats = Object.entries(sum(e => e.category, e => e.rub)).sort((a, b) => b[1] - a[1]);
+  const cats = Object.entries(sum(e => e.category, e => e.base)).sort((a, b) => b[1] - a[1]);
   const curs = Object.entries(sum(e => e.currency, e => e.amount));
   const days = new Set(es.map(e => e.day)).size;
-  const bar = (rub, c) => `<i class="bar"><i style="width:${Math.max(2, rub * 100 / S.total).toFixed(1)}%;background:${c}"></i></i>`;
-  const row = (pic, name, rub, c) => `<div class="row"><span class="pic ${c ? 'face' : ''}" ${c ? `style="--c:${c}"` : ''} aria-hidden="true">${pic}</span><span class="mid"><b>${name}</b>${bar(rub, c || 'var(--leaf)')}</span><span class="sum">${money(rub)}<small>${Math.round(rub * 100 / S.total)}%</small></span></div>`;
-  return `<h2 class="day" style="font-family:inherit">Всего</h2><div class="list total"><b>${money(S.total)}</b><small>${es.length} ${plural(es.length, 'расход', 'расхода', 'расходов')}, в среднем ${money(Math.round(S.total / days / 100) * 100)} за день с расходами</small>${curs.length > 1 || curs[0][0] !== 'RUB' ? `<small>Оплачено в валютах: ${curs.map(([k, v]) => money(v, k)).join(', ')}</small>` : ''}</div>
+  const bar = (base, c) => `<i class="bar"><i style="width:${Math.max(2, base * 100 / S.total).toFixed(1)}%;background:${c}"></i></i>`;
+  const row = (pic, name, base, c) => `<div class="row"><span class="pic ${c ? 'face' : ''}" ${c ? `style="--c:${c}"` : ''} aria-hidden="true">${pic}</span><span class="mid"><b>${name}</b>${bar(base, c || 'var(--leaf)')}</span><span class="sum">${money(base)}<small>${Math.round(base * 100 / S.total)}%</small></span></div>`;
+  return `<h2 class="day" style="font-family:inherit">Всего</h2><div class="list total"><b>${money(S.total)}</b><small>${es.length} ${plural(es.length, 'расход', 'расхода', 'расходов')}, в среднем ${money(Math.round(S.total / days / 100) * 100)} за день с расходами</small>${curs.length > 1 || curs[0][0] !== S.trip.currency ? `<small>Оплачено в валютах: ${curs.map(([k, v]) => money(v, k)).join(', ')}</small>` : ''}</div>
   <h2 class="day" style="font-family:inherit">На что ушло</h2><div class="list stats">${cats.map(([k, v]) => row(CATS[k][0], CATS[k][1], v)).join('')}</div>
   <h2 class="day" style="font-family:inherit">На кого потрачено</h2><div class="list stats">${S.members.map(m => row(esc([...m.name][0].toUpperCase()), esc(nameOf(m.id)), es.reduce((a, e) => a + (e.parts[m.id] || 0), 0), color(m.id))).join('')}</div>`;
 }
@@ -125,7 +126,7 @@ function render() {
   <section class="hero">${slice()}<p class="verdict">${verdict()}</p>${S.total ? `<ul class="payers" aria-label="Кто сколько оплатил">${S.members.filter(m => m.paid).map(m => `<li><i class="dot" style="--c:${color(m.id)}"></i>${esc(nameOf(m.id))} ${money(m.paid)}</li>`).join('')}</ul>` : ''}</section>
   <div class="seg" role="tablist"><button role="tab" aria-selected="${tab === 'expenses'}" data-tab="expenses">Расходы</button><button role="tab" aria-selected="${tab === 'balances'}" data-tab="balances">Балансы</button><button role="tab" aria-selected="${tab === 'stats'}" data-tab="stats">Итоги</button></div>
   <main>${{ expenses: expensesView, balances: balancesView, stats: statsView }[tab]()}</main>
-  <div class="dock">${S.trip.finished ? '<button class="main" data-act="trips">Новая поездка</button>' : '<button class="main" data-act="new">Добавить расход</button>'}</div>`;
+  <div class="dock">${S.trip.finished || !S.trip.started ? `<button class="main" data-act="trips">${S.trip.started ? 'Новая поездка' : 'Начать поездку'}</button>` : '<button class="main" data-act="new">Добавить расход</button>'}</div>`;
 }
 
 function openSheet() {
@@ -154,7 +155,7 @@ function expenseSheet(src) {
   const receiver = () => Number(Object.keys(d.w).find(k => Number(d.w[k]) > 0)) || 0;
 
   sheet.innerHTML = `<form class="form" novalidate><header><h2>${back ? 'Возврат долга' : old ? 'Расход' : 'Новый расход'}</h2>${CLOSE}</header>
-    <div><label for="f-amount">Сумма</label><div class="pay"><input class="in" id="f-amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${src.amount ? plain(src.amount) : ''}"><select class="in" id="f-cur" aria-label="Валюта">${options(src.currency || S.trip.currency)}</select></div></div>
+    <div><label for="f-amount">Сумма</label><div class="pay"><input class="in" id="f-amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${src.amount ? plain(src.amount) : ''}"><select class="in" id="f-cur" aria-label="Валюта">${options(src.currency || S.trip.currency)}</select></div><small class="left" id="f-conv" style="margin-bottom:0"></small></div>
     ${back ? '' : `<div><label for="f-title">На что</label><input class="in" id="f-title" maxlength="80" autocomplete="off" placeholder="Ужин у моря" value="${esc(src.title || '')}"></div>
     <div class="cats" role="radiogroup" aria-label="Категория">${Object.entries(CATS).map(([k, [e, n]]) => `<button type="button" role="radio" aria-checked="${k === d.category}" aria-label="${n}" data-cat="${k}">${e}</button>`).join('')}</div>`}
     <fieldset><legend>${back ? 'Кто вернул' : 'Кто платил'}</legend><div id="f-payer"></div></fieldset>
@@ -169,6 +170,8 @@ function expenseSheet(src) {
   const rest = part => total() - S.members.reduce((a, m) => a + toMinor(part[m.id]), 0);
   const restText = (left, cur) => !total() ? 'Сначала введи сумму чека' : left > 0 ? `Осталось распределить ${money(left, cur)}` : left < 0 ? `Лишние ${money(-left, cur)}` : 'Всё сходится';
   function hint() {
+    const from = $('#f-cur').value;
+    $('#f-conv').textContent = from === S.trip.currency ? '' : `Запишется в ${S.trip.currency} по курсу на дату расхода`;
     if (back) return;
     const cur = $('#f-cur').value;
     if (d.paid) $('#f-owed').textContent = restText(rest(d.paid), cur);
@@ -251,12 +254,12 @@ function settingsSheet() {
   const meUsed = S.expenses.some(e => e.paid[S.me] || e.weights[S.me]);
   sheet.innerHTML = `<form class="form" novalidate><header><h2>Поездка</h2>${CLOSE}</header>
     <div><label for="s-title">Название</label><input class="in" id="s-title" maxlength="60" value="${esc(S.trip.title)}"></div>
-    <div><label for="s-cur">Валюта новых расходов</label><select class="in" id="s-cur">${options(S.trip.currency)}</select><small style="color:var(--soft)">Итог всегда в рублях, по курсу ЦБ на день расхода.</small></div>
+    <div><label for="s-cur">Валюта поездки</label><select class="in" id="s-cur">${options(S.trip.currency)}</select><small style="color:var(--soft)">В ней считаются балансы и итоги. При смене прошлые расходы пересчитаются.</small></div>
     <button class="main">Сохранить</button>
     <fieldset><legend>Участники</legend><div class="parts" style="margin-top:0">${S.members.map(m => `<div class="part"><i class="dot" style="--c:${color(m.id)}"></i><span class="mid"><b>${esc(m.name)}${m.id === S.me ? ' (ты)' : ''}</b>${m.linked ? '' : '<small>Добавлен вручную</small>'}</span>${m.linked || meUsed ? '' : `<button type="button" class="quiet" data-claim="${m.id}">Это я</button>`}</div>`).join('')}</div>
     <div class="add"><input class="in" id="s-name" maxlength="40" placeholder="Имя друга" aria-label="Имя нового участника"><button type="button" class="quiet" data-add>Добавить</button></div></fieldset>
     ${tg.isVersionAtLeast('8.0') ? '<button type="button" class="quiet" data-home>Добавить иконку на экран «Домой»</button>' : ''}
-    ${S.trip.finished ? '' : FINISH}
+    ${S.trip.finished || !S.trip.started ? '' : FINISH}
     <p class="err" role="alert"></p></form>`;
   const form = sheet.firstElementChild, $ = q => form.querySelector(q);
   const go = async (action, body, done, stay) => {
@@ -277,10 +280,12 @@ function settingsSheet() {
 }
 
 function tripsSheet() {
+  const running = S.trip.active && S.trip.started && !S.trip.finished ? S.trip : null;
   sheet.innerHTML = `<form class="form" novalidate><header><h2>Поездки</h2>${CLOSE}</header>
-    <div class="list trips">${S.trips.map(t => `<button type="button" class="row" data-open="${esc(t.code)}" ${t.code === S.trip.code ? 'aria-current="true"' : ''}><span class="mid"><b>${esc(t.title)}</b><small>${t.finished ? 'Завершена ' + esc(shortDay(t.finished)) : t.active ? 'Сюда пишет чат' : 'Не текущая'}</small></span><span class="sum">${money(t.total)}</span></button>`).join('')}</div>
-    <fieldset><legend>Новая поездка</legend><div class="pay"><input class="in name" id="t-title" maxlength="60" autocomplete="off" placeholder="Грузия" aria-label="Название новой поездки"><select class="in" id="t-cur" aria-label="Валюта новой поездки">${options(S.trip.currency)}</select></div>
+    <div class="list trips">${S.trips.map(t => `<button type="button" class="row" data-open="${esc(t.code)}" ${t.code === S.trip.code ? 'aria-current="true"' : ''}><span class="mid"><b>${esc(t.title)}</b><small>${!t.started ? 'Ещё не началась' : t.finished ? 'Завершена ' + esc(shortDay(t.finished)) : t.active ? 'Сюда пишет чат' : 'Не текущая'}</small></span><span class="sum">${money(t.total, t.currency)}</span></button>`).join('')}</div>
+    <fieldset><legend>Новая поездка</legend><div class="pay"><input class="in name" id="t-title" maxlength="60" autocomplete="off" placeholder="Таиланд" aria-label="Название новой поездки"><select class="in" id="t-cur" aria-label="Валюта новой поездки">${options(S.trip.currency)}</select></div>
     <div class="chips" style="margin-top:10px">${S.members.map(m => `<button type="button" class="chip" role="checkbox" aria-checked="true" ${m.id === S.me ? 'disabled' : ''} data-who="${m.id}">${esc(nameOf(m.id))}</button>`).join('')}</div></fieldset>
+    ${running ? `<small class="left" style="margin:0">«${esc(running.title)}» при этом завершится.</small>` : ''}
     <p class="err" role="alert"></p><button class="main wide">Начать поездку</button></form>`;
   const form = sheet.firstElementChild, err = form.querySelector('.err');
   let busy = false;
@@ -298,7 +303,11 @@ function tripsSheet() {
     if (b.dataset.open) go('state', { trip: b.dataset.open });
     if (b.dataset.who) b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true');
   });
-  form.addEventListener('input', () => { err.textContent = ''; });
+  form.addEventListener('input', e => {
+    err.textContent = '';
+    const home = e.target.id === 't-title' && e.target.value.toLowerCase().split(/\s+/).map(w => S.countries[w]).find(Boolean);
+    if (home) form.querySelector('#t-cur').value = home;
+  });
   form.addEventListener('submit', e => {
     e.preventDefault();
     const title = form.querySelector('#t-title').value.trim();
@@ -328,7 +337,7 @@ app.addEventListener('click', e => {
   if (b.dataset.act === 'activate') { b.disabled = true; call('activate').then(() => { render(); toast('Чат пишет сюда'); }, x => { b.disabled = false; toast(x.message); }); }
   if (b.dataset.act === 'new') { if (S.members.length < 2) { settingsSheet(); sheet.querySelector('.err').textContent = 'Чтобы делить расходы, добавь друга.'; } else expenseSheet({}); }
   if (b.dataset.edit) expenseSheet(S.expenses.find(x => x.id === Number(b.dataset.edit)));
-  if (b.dataset.settle) { const x = S.settle[b.dataset.settle]; expenseSheet({ kind: 'transfer', payer: x.from, weights: { [x.to]: 1 }, amount: x.rub, currency: 'RUB' }); }
+  if (b.dataset.settle) { const x = S.settle[b.dataset.settle]; expenseSheet({ kind: 'transfer', payer: x.from, weights: { [x.to]: 1 }, amount: x.base, currency: S.trip.currency }); }
 });
 
 const stop = (title, text, btn = '') => { app.innerHTML = `<div class="stop"><img src="icon.svg" alt=""><h1>${title}</h1><p>${esc(text)}</p>${btn}</div>`; };

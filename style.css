@@ -120,6 +120,7 @@ fieldset{border:0;padding:0;min-width:0}
 .part .in{width:124px;min-height:44px;text-align:right}
 .left{display:block;margin:6px 0 10px;color:var(--soft);font-size:15px}
 [hidden]{display:none!important}
+.part .share{width:150px;flex:none;text-align:left;text-overflow:ellipsis}
 .err{color:var(--bad);font-weight:500}
 .err:empty{display:none}
 .danger{color:var(--bad);min-height:48px;font-weight:600}

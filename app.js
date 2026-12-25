@@ -20,6 +20,9 @@ const toMinor = v => {
 };
 const plain = minor => String(minor / 100).replace('.', ',');
 const member = id => S.members.find(m => m.id === id);
+/* P — кто платит сам за себя, ME — кто платит за меня (обычно я сам). */
+const P = () => S.members.filter(m => !m.host);
+const ME = () => member(S.me).host || S.me;
 const color = id => FRUIT[S.members.findIndex(m => m.id === id) % FRUIT.length];
 const nameOf = id => id === S.me ? 'Ты' : member(id).name;
 const paidText = e => { const ids = Object.keys(e.paid).map(Number); return ids.length === 1 ? (ids[0] === S.me ? 'ты' : member(ids[0]).name) : ids.length === 2 ? ids.sort(a => a === S.me ? -1 : 1).map(id => id === S.me ? 'ты' : member(id).name).join(' и ') : ids.length + ' чел.'; };
@@ -66,10 +69,10 @@ function slice() {
 
 function verdict() {
   if (!S.expenses.length) return 'Расходов пока нет';
-  const mine = S.settle.filter(x => x.from === S.me || x.to === S.me);
+  const mine = S.settle.filter(x => x.from === ME() || x.to === ME());
   if (!S.settle.length) return 'Все в расчёте';
   if (!mine.length) return 'Ты в расчёте';
-  const net = member(S.me).net;
+  const net = member(ME()).net;
   const who = mine.map(x => esc(member(net > 0 ? x.from : x.to).name)).join(', ');
   return net > 0 ? `Тебе должны <span>${money(net)}</span><small>Возвращает ${who}</small>` : `С тебя <span>${money(-net)}</span><small>Получает ${who}</small>`;
 }
@@ -101,7 +104,7 @@ function expensesView() {
 }
 
 function balancesView() {
-  const people = S.members.map(m => `<div class="row"><span class="pic face" style="--c:${color(m.id)}" aria-hidden="true">${esc([...m.name][0].toUpperCase())}</span><span class="mid"><b>${esc(m.name)}${m.id === S.me ? ' (ты)' : ''}</b><small>Оплачено ${money(m.paid)}</small></span><span class="sum ${m.net > 0 ? 'good' : m.net < 0 ? 'bad' : ''}">${m.net > 0 ? '+' : ''}${money(m.net)}</span></div>`).join('');
+  const people = P().map(m => `<div class="row"><span class="pic face" style="--c:${color(m.id)}" aria-hidden="true">${esc([...m.name][0].toUpperCase())}</span><span class="mid"><b>${esc(m.name)}${m.id === S.me ? ' (ты)' : ''}</b><small>Оплачено ${money(m.paid)}</small></span><span class="sum ${m.net > 0 ? 'good' : m.net < 0 ? 'bad' : ''}">${m.net > 0 ? '+' : ''}${money(m.net)}</span></div>`).join('');
   const debts = S.settle.map((x, i) => `<div class="debt"><p><span>${esc(nameOf(x.from))} → ${esc(nameOf(x.to))}</span><b>${money(x.base)}</b></p><button class="quiet wide" data-settle="${i}">Отметить возврат</button></div>`).join('');
   return `<h2 class="day" style="font-family:inherit">Участники</h2><div class="list">${people}</div>${debts ? `<h2 class="day" style="font-family:inherit">Как рассчитаться</h2>${debts}` : ''}${S.trip.finished || !S.trip.started ? '' : FINISH}`;
 }
@@ -117,7 +120,7 @@ function statsView() {
   const row = (pic, name, base, c) => `<div class="row"><span class="pic ${c ? 'face' : ''}" ${c ? `style="--c:${c}"` : ''} aria-hidden="true">${pic}</span><span class="mid"><b>${name}</b>${bar(base, c || 'var(--leaf)')}</span><span class="sum">${money(base)}<small>${Math.round(base * 100 / S.total)}%</small></span></div>`;
   return `<h2 class="day" style="font-family:inherit">Всего</h2><div class="list total"><b>${money(S.total)}</b><small>${es.length} ${plural(es.length, 'расход', 'расхода', 'расходов')}, в среднем ${money(Math.round(S.total / days / 100) * 100)} за день с расходами</small>${curs.length > 1 || curs[0][0] !== S.trip.currency ? `<small>Оплачено в валютах: ${curs.map(([k, v]) => money(v, k)).join(', ')}</small>` : ''}</div>
   <h2 class="day" style="font-family:inherit">На что ушло</h2><div class="list stats">${cats.map(([k, v]) => row(CATS[k][0], CATS[k][1], v)).join('')}</div>
-  <h2 class="day" style="font-family:inherit">На кого потрачено</h2><div class="list stats">${S.members.map(m => row(esc([...m.name][0].toUpperCase()), esc(nameOf(m.id)), es.reduce((a, e) => a + (e.parts[m.id] || 0), 0), color(m.id))).join('')}</div>`;
+  <h2 class="day" style="font-family:inherit">На кого потрачено</h2><div class="list stats">${P().map(m => row(esc([...m.name][0].toUpperCase()), esc(nameOf(m.id)), es.reduce((a, e) => a + (e.parts[m.id] || 0), 0), color(m.id))).join('')}</div>`;
 }
 
 function render() {
@@ -145,11 +148,11 @@ const options = cur => Object.keys(S.symbols).map(c => `<option ${c === cur ? 's
 /* Один черновик на расход и на возврат долга. */
 function expenseSheet(src) {
   const old = src.id ? src : null, back = src.kind === 'transfer';
-  const d = { kind: src.kind || 'expense', payer: src.payer || S.me, category: src.category || 'other', mode: src.mode || 'shares',
-    w: Object.fromEntries(S.members.map(m => [m.id, src.weights ? Number(src.weights[m.id] || 0) : +m.split])) };
+  const d = { kind: src.kind || 'expense', payer: src.payer || ME(), category: src.category || 'other', mode: src.mode || 'shares',
+    w: Object.fromEntries(P().map(m => [m.id, src.weights ? Number(src.weights[m.id] || 0) : +m.split])) };
   if (d.mode === 'exact') Object.keys(d.w).forEach(k => { d.w[k] = d.w[k] ? plain(d.w[k]) : ''; });
   const many = src.paid && Object.keys(src.paid).length > 1;
-  d.paid = many ? Object.fromEntries(S.members.map(m => [m.id, src.paid[m.id] ? plain(src.paid[m.id]) : ''])) : null;
+  d.paid = many ? Object.fromEntries(P().map(m => [m.id, src.paid[m.id] ? plain(src.paid[m.id]) : ''])) : null;
   const nonce = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
   const chips = (key, cur, list) => `<div class="chips" role="radiogroup">${list.map(m => `<button type="button" class="chip" role="radio" aria-checked="${m.id === cur}" data-${key}="${m.id}">${esc(nameOf(m.id))}</button>`).join('')}</div>`;
   const receiver = () => Number(Object.keys(d.w).find(k => Number(d.w[k]) > 0)) || 0;
@@ -167,7 +170,7 @@ function expenseSheet(src) {
   const form = sheet.firstElementChild, $ = q => form.querySelector(q), err = $('.err');
 
   const total = () => toMinor($('#f-amount').value);
-  const rest = part => total() - S.members.reduce((a, m) => a + toMinor(part[m.id]), 0);
+  const rest = part => total() - P().reduce((a, m) => a + toMinor(part[m.id]), 0);
   const restText = (left, cur) => !total() ? 'Сначала введи сумму чека' : left > 0 ? `Осталось распределить ${money(left, cur)}` : left < 0 ? `Лишние ${money(-left, cur)}` : 'Всё сходится';
   function hint() {
     const from = $('#f-cur').value;
@@ -181,19 +184,19 @@ function expenseSheet(src) {
       $('[data-even]').hidden = !(total() && left > 0);
       return;
     }
-    const sum = S.members.reduce((a, m) => a + d.w[m.id], 0);
-    S.members.forEach(m => { $(`[data-part="${m.id}"]`).textContent = d.w[m.id] ? `${d.w[m.id]} ${plural(d.w[m.id], 'доля', 'доли', 'долей')}${total() ? ', ' + money(Math.round(total() * d.w[m.id] / sum), cur) : ''}` : 'Не участвует'; });
+    const sum = P().reduce((a, m) => a + d.w[m.id], 0);
+    P().forEach(m => { $(`[data-part="${m.id}"]`).textContent = d.w[m.id] ? `${d.w[m.id]} ${plural(d.w[m.id], 'доля', 'доли', 'долей')}${total() ? ', ' + money(Math.round(total() * d.w[m.id] / sum), cur) : ''}` : 'Не участвует'; });
   }
-  const sums = (key, part) => S.members.map(m => `<div class="part"><i class="dot" style="--c:${color(m.id)}"></i><span class="mid"><b>${esc(nameOf(m.id))}</b></span><input class="in" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="${key === 'paid' ? 'Оплата' : 'Сумма'}: ${esc(nameOf(m.id))}" data-${key}="${m.id}" value="${esc(part[m.id])}"></div>`).join('');
+  const sums = (key, part) => P().map(m => `<div class="part"><i class="dot" style="--c:${color(m.id)}"></i><span class="mid"><b>${esc(nameOf(m.id))}</b></span><input class="in" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="${key === 'paid' ? 'Оплата' : 'Сумма'}: ${esc(nameOf(m.id))}" data-${key}="${m.id}" value="${esc(part[m.id])}"></div>`).join('');
   function draw() {
-    $('#f-payer').innerHTML = chips('payer', d.paid ? 0 : d.payer, S.members);
+    $('#f-payer').innerHTML = chips('payer', d.paid ? 0 : d.payer, P());
     if (!back) {
       $('#f-payer').firstElementChild.insertAdjacentHTML('beforeend', `<button type="button" class="chip" role="radio" aria-checked="${!!d.paid}" data-many>Несколько</button>`);
       if (d.paid) $('#f-payer').insertAdjacentHTML('beforeend', `<div class="parts">${sums('paid', d.paid)}</div><small class="left" id="f-owed" role="status"></small>`);
     }
-    if (back) { $('#f-split').innerHTML = chips('to', receiver(), S.members.filter(m => m.id !== d.payer)); return; }
+    if (back) { $('#f-split').innerHTML = chips('to', receiver(), P().filter(m => m.id !== d.payer)); return; }
     $('#f-split').innerHTML = `<div class="seg" role="radiogroup" aria-label="Способ деления"><button type="button" role="radio" aria-checked="${d.mode === 'shares'}" data-mode="shares">Долями</button><button type="button" role="radio" aria-checked="${d.mode === 'exact'}" data-mode="exact">Суммами</button></div><div class="parts">` +
-      (d.mode === 'exact' ? sums('exact', d.w) : S.members.map(m => `<div class="part"><button type="button" class="tick" role="checkbox" aria-checked="${d.w[m.id] > 0}" aria-label="${esc(nameOf(m.id))}" data-tick="${m.id}" style="--c:${color(m.id)}"><i><svg viewBox="0 0 16 16" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.3 3.3L13 5"/></svg></i></button><span class="mid"><b>${esc(nameOf(m.id))}</b><small data-part="${m.id}"></small></span><span class="step"><button type="button" data-step="-1" data-id="${m.id}" aria-label="Меньше">−</button><button type="button" data-step="1" data-id="${m.id}" aria-label="Больше">+</button></span></div>`).join('')) + '</div>' + (d.mode === 'exact' ? '<small class="left" id="f-left" role="status"></small><button type="button" class="quiet wide" data-even hidden>Остаток поровну</button>' : '');
+      (d.mode === 'exact' ? sums('exact', d.w) : P().map(m => `<div class="part"><button type="button" class="tick" role="checkbox" aria-checked="${d.w[m.id] > 0}" aria-label="${esc(nameOf(m.id))}" data-tick="${m.id}" style="--c:${color(m.id)}"><i><svg viewBox="0 0 16 16" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.3 3.3L13 5"/></svg></i></button><span class="mid"><b>${esc(nameOf(m.id))}</b><small data-part="${m.id}"></small></span><span class="step"><button type="button" data-step="-1" data-id="${m.id}" aria-label="Меньше">−</button><button type="button" data-step="1" data-id="${m.id}" aria-label="Больше">+</button></span></div>`).join('')) + '</div>' + (d.mode === 'exact' ? '<small class="left" id="f-left" role="status"></small><button type="button" class="quiet wide" data-even hidden>Остаток поровну</button>' : '');
     hint();
   }
   form.addEventListener('input', e => {
@@ -211,19 +214,19 @@ function expenseSheet(src) {
     if (x.payer) {
       d.payer = Number(x.payer);
       d.paid = null;
-      if (back && receiver() === d.payer) { const other = S.members.find(m => m.id !== d.payer); S.members.forEach(m => { d.w[m.id] = m === other ? 1 : 0; }); }
+      if (back && receiver() === d.payer) { const other = P().find(m => m.id !== d.payer); P().forEach(m => { d.w[m.id] = m === other ? 1 : 0; }); }
       draw();
     }
-    if ('many' in x && !d.paid) { d.paid = Object.fromEntries(S.members.map(m => [m.id, ''])); draw(); $('[data-paid]').focus(); }
+    if ('many' in x && !d.paid) { d.paid = Object.fromEntries(P().map(m => [m.id, ''])); draw(); $('[data-paid]').focus(); }
     if ('even' in x) {
-      const all = S.members.filter(m => m.split), left = rest(d.w), n = all.length;
+      const all = P().filter(m => m.split), left = rest(d.w), n = all.length;
       all.forEach((m, i) => { d.w[m.id] = plain(toMinor(d.w[m.id]) + Math.floor(left / n) + (i < left % n ? 1 : 0)); });
       draw();
     }
-    if (x.to) { S.members.forEach(m => { d.w[m.id] = m.id === Number(x.to) ? 1 : 0; }); draw(); }
+    if (x.to) { P().forEach(m => { d.w[m.id] = m.id === Number(x.to) ? 1 : 0; }); draw(); }
     if (x.tick) { d.w[x.tick] = d.w[x.tick] > 0 ? 0 : 1; draw(); }
     if (x.step) { d.w[x.id] = Math.min(99, Math.max(0, d.w[x.id] + Number(x.step))); draw(); form.querySelector(`[data-id="${x.id}"][data-step="${x.step}"]`).focus(); }
-    if (x.mode && x.mode !== d.mode) { d.mode = x.mode; S.members.forEach(m => { d.w[m.id] = x.mode === 'exact' ? '' : +m.split; }); draw(); }
+    if (x.mode && x.mode !== d.mode) { d.mode = x.mode; P().forEach(m => { d.w[m.id] = x.mode === 'exact' ? '' : +m.split; }); draw(); }
     if ('del' in x) tg.showConfirm(`Удалить «${src.title}»?`, ok => { if (ok) send('delete', { id: old.id }, 'Удалено', b); });
   });
   async function send(action, body, done, btn) {
@@ -256,7 +259,7 @@ function settingsSheet() {
     <div><label for="s-title">Название</label><input class="in" id="s-title" maxlength="60" value="${esc(S.trip.title)}"></div>
     <div><label for="s-cur">Валюта поездки</label><select class="in" id="s-cur">${options(S.trip.currency)}</select><small style="color:var(--soft)">В ней считаются балансы и итоги. При смене прошлые расходы пересчитаются.</small></div>
     <button class="main">Сохранить</button>
-    <fieldset><legend>На кого делим по умолчанию</legend><div class="parts" style="margin-top:0">${S.members.map(m => `<div class="part"><i class="dot" style="--c:${color(m.id)}"></i><span class="mid"><b>${esc(m.name)}${m.id === S.me ? ' (ты)' : ''}</b>${m.linked ? '' : '<small>Добавлен вручную</small>'}</span>${m.linked || meUsed ? '' : `<button type="button" class="quiet" data-claim="${m.id}">Это я</button>`}<button type="button" class="chip" role="switch" aria-checked="${m.split}" aria-label="${esc(m.name)}: делим по умолчанию" data-share="${m.id}">${m.split ? 'Делим' : 'Не делим'}</button></div>`).join('')}</div>
+    <fieldset><legend>На кого делим по умолчанию</legend><div class="parts" style="margin-top:0">${S.members.map(m => `<div class="part"><i class="dot" style="--c:${color(m.id)}"></i><span class="mid"><b>${esc(m.name)}${m.id === S.me ? ' (ты)' : ''}</b>${m.linked ? '' : '<small>Добавлен вручную</small>'}</span>${m.linked || meUsed ? '' : `<button type="button" class="quiet" data-claim="${m.id}">Это я</button>`}<select class="in share" aria-label="${esc(m.name)}: участие в расходах" data-share="${m.id}"><option value="on" ${m.split ? 'selected' : ''}>Делим</option><option value="off" ${!m.split && !m.host ? 'selected' : ''}>Не делим</option>${S.members.some(x => x.host === m.id) ? '' : P().filter(x => x !== m).map(x => `<option value="${x.id}" ${m.host === x.id ? 'selected' : ''}>Платит ${esc(x.name)}</option>`).join('')}</select></div>`).join('')}</div>
     <div class="add"><input class="in" id="s-name" maxlength="40" placeholder="Имя друга" aria-label="Имя нового участника"><button type="button" class="quiet" data-add>Добавить</button></div></fieldset>
     ${tg.isVersionAtLeast('8.0') ? '<button type="button" class="quiet" data-home>Добавить иконку на экран «Домой»</button>' : ''}
     ${S.trip.finished || !S.trip.started ? '' : FINISH}
@@ -267,13 +270,16 @@ function settingsSheet() {
     catch (x) { $('.err').textContent = x.message; }
   };
   form.addEventListener('submit', e => { e.preventDefault(); go('trip', { title: $('#s-title').value, currency: $('#s-cur').value }, 'Сохранено'); });
+  form.addEventListener('change', e => {
+    const id = Number(e.target.dataset.share), v = e.target.value;
+    if (id) go('share', { id, on: v === 'on', host: Number(v) || null }, 'Сохранено', true);
+  });
   $('#s-name').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('[data-add]').click(); } });
   form.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
     if ('close' in b.dataset) closeSheet();
     if ('add' in b.dataset) go('member', { name: $('#s-name').value }, 'Участник добавлен', true);
-    if (b.dataset.share) go('share', { id: Number(b.dataset.share), on: b.getAttribute('aria-checked') !== 'true' }, 'Сохранено', true);
     if (b.dataset.claim) go('claim', { id: Number(b.dataset.claim) }, 'Готово', true);
     if ('home' in b.dataset) tg.addToHomeScreen();
   });

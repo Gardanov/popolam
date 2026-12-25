@@ -31,6 +31,7 @@ h1,h2{font-family:var(--display);font-weight:600;line-height:1.2;letter-spacing:
 .other{display:flex;align-items:center;gap:12px;margin:6px 0 10px;padding:12px 14px;border-radius:18px;background:var(--card);font-size:15px}
 .other p{flex:1}
 .other button{flex:none}
+main .finish{margin-top:22px;background:var(--line)}
 .bar{display:block;height:8px;margin-top:6px;border-radius:4px;background:var(--leaf-wash);overflow:hidden}
 .bar i{display:block;height:100%;border-radius:4px}
 .total{padding:18px 16px}

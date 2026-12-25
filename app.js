@@ -81,6 +81,9 @@ function dayName(iso) {
   return new Date(iso + 'T12:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', weekday: 'short' });
 }
 
+const shortDay = iso => new Date(iso + 'T12:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+const FINISH = '<button type="button" class="quiet wide finish" data-finish>Завершить поездку</button>';
+
 function expensesView() {
   if (!S.expenses.length) return `<div class="list empty" style="margin-top:14px"><b>Запиши первый расход</b>Скажи голосом в чате «ужин 2400, платил я» или добавь его здесь.</div>`;
   const days = new Map();
@@ -99,7 +102,7 @@ function expensesView() {
 function balancesView() {
   const people = S.members.map(m => `<div class="row"><span class="pic face" style="--c:${color(m.id)}" aria-hidden="true">${esc([...m.name][0].toUpperCase())}</span><span class="mid"><b>${esc(m.name)}${m.id === S.me ? ' (ты)' : ''}</b><small>Оплачено ${money(m.paid)}</small></span><span class="sum ${m.net > 0 ? 'good' : m.net < 0 ? 'bad' : ''}">${m.net > 0 ? '+' : ''}${money(m.net)}</span></div>`).join('');
   const debts = S.settle.map((x, i) => `<div class="debt"><p><span>${esc(nameOf(x.from))} → ${esc(nameOf(x.to))}</span><b>${money(x.rub)}</b></p><button class="quiet wide" data-settle="${i}">Отметить возврат</button></div>`).join('');
-  return `<h2 class="day" style="font-family:inherit">Участники</h2><div class="list">${people}</div>${debts ? `<h2 class="day" style="font-family:inherit">Как рассчитаться</h2>${debts}` : ''}`;
+  return `<h2 class="day" style="font-family:inherit">Участники</h2><div class="list">${people}</div>${debts ? `<h2 class="day" style="font-family:inherit">Как рассчитаться</h2>${debts}` : ''}${S.trip.finished ? '' : FINISH}`;
 }
 
 function statsView() {
@@ -118,11 +121,11 @@ function statsView() {
 
 function render() {
   app.innerHTML = `<header class="top"><h1><button class="trip" data-act="trips" aria-label="Поездка: ${esc(S.trip.title)}. Выбрать другую"><span>${esc(S.trip.title)}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg></button></h1><button class="icon-btn" data-act="settings" aria-label="Настройки поездки"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button></header>
-  ${S.trip.active ? '' : '<div class="other"><p>Расходы из чата сейчас идут в другую поездку.</p><button class="quiet" data-act="activate">Писать сюда</button></div>'}
+  ${S.trip.finished ? `<div class="other"><p>Поездка завершена ${esc(shortDay(S.trip.finished))}</p><button class="quiet" data-act="activate">Возобновить</button></div>` : S.trip.active ? '' : '<div class="other"><p>Расходы из чата сейчас идут в другую поездку.</p><button class="quiet" data-act="activate">Писать сюда</button></div>'}
   <section class="hero">${slice()}<p class="verdict">${verdict()}</p>${S.total ? `<ul class="payers" aria-label="Кто сколько оплатил">${S.members.filter(m => m.paid).map(m => `<li><i class="dot" style="--c:${color(m.id)}"></i>${esc(nameOf(m.id))} ${money(m.paid)}</li>`).join('')}</ul>` : ''}</section>
   <div class="seg" role="tablist"><button role="tab" aria-selected="${tab === 'expenses'}" data-tab="expenses">Расходы</button><button role="tab" aria-selected="${tab === 'balances'}" data-tab="balances">Балансы</button><button role="tab" aria-selected="${tab === 'stats'}" data-tab="stats">Итоги</button></div>
   <main>${{ expenses: expensesView, balances: balancesView, stats: statsView }[tab]()}</main>
-  <div class="dock"><button class="main" data-act="new">Добавить расход</button></div>`;
+  <div class="dock">${S.trip.finished ? '<button class="main" data-act="trips">Новая поездка</button>' : '<button class="main" data-act="new">Добавить расход</button>'}</div>`;
 }
 
 function openSheet() {
@@ -253,6 +256,7 @@ function settingsSheet() {
     <fieldset><legend>Участники</legend><div class="parts" style="margin-top:0">${S.members.map(m => `<div class="part"><i class="dot" style="--c:${color(m.id)}"></i><span class="mid"><b>${esc(m.name)}${m.id === S.me ? ' (ты)' : ''}</b>${m.linked ? '' : '<small>Добавлен вручную</small>'}</span>${m.linked || meUsed ? '' : `<button type="button" class="quiet" data-claim="${m.id}">Это я</button>`}</div>`).join('')}</div>
     <div class="add"><input class="in" id="s-name" maxlength="40" placeholder="Имя друга" aria-label="Имя нового участника"><button type="button" class="quiet" data-add>Добавить</button></div></fieldset>
     ${tg.isVersionAtLeast('8.0') ? '<button type="button" class="quiet" data-home>Добавить иконку на экран «Домой»</button>' : ''}
+    ${S.trip.finished ? '' : FINISH}
     <p class="err" role="alert"></p></form>`;
   const form = sheet.firstElementChild, $ = q => form.querySelector(q);
   const go = async (action, body, done, stay) => {
@@ -274,7 +278,7 @@ function settingsSheet() {
 
 function tripsSheet() {
   sheet.innerHTML = `<form class="form" novalidate><header><h2>Поездки</h2>${CLOSE}</header>
-    <div class="list trips">${S.trips.map(t => `<button type="button" class="row" data-open="${esc(t.code)}" ${t.code === S.trip.code ? 'aria-current="true"' : ''}><span class="mid"><b>${esc(t.title)}</b><small>${t.active ? 'Сюда пишет чат' : 'Не текущая'}</small></span><span class="sum">${money(t.total)}</span></button>`).join('')}</div>
+    <div class="list trips">${S.trips.map(t => `<button type="button" class="row" data-open="${esc(t.code)}" ${t.code === S.trip.code ? 'aria-current="true"' : ''}><span class="mid"><b>${esc(t.title)}</b><small>${t.finished ? 'Завершена ' + esc(shortDay(t.finished)) : t.active ? 'Сюда пишет чат' : 'Не текущая'}</small></span><span class="sum">${money(t.total)}</span></button>`).join('')}</div>
     <fieldset><legend>Новая поездка</legend><div class="pay"><input class="in name" id="t-title" maxlength="60" autocomplete="off" placeholder="Грузия" aria-label="Название новой поездки"><select class="in" id="t-cur" aria-label="Валюта новой поездки">${options(S.trip.currency)}</select></div>
     <div class="chips" style="margin-top:10px">${S.members.map(m => `<button type="button" class="chip" role="checkbox" aria-checked="true" ${m.id === S.me ? 'disabled' : ''} data-who="${m.id}">${esc(nameOf(m.id))}</button>`).join('')}</div></fieldset>
     <p class="err" role="alert"></p><button class="main wide">Начать поездку</button></form>`;
@@ -303,6 +307,16 @@ function tripsSheet() {
   });
   openSheet();
 }
+
+/* Завершение в два касания: итог сразу уходит в общий чат. */
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-finish]');
+  if (!b || b.disabled) return;
+  if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Точно завершить? Итог придёт в чат'; return; }
+  b.disabled = true;
+  try { await call('finish'); tab = 'stats'; render(); closeSheet(); scrollTo(0, 0); toast('Поездка завершена'); }
+  catch (x) { b.disabled = false; toast(x.message); }
+});
 
 app.addEventListener('click', e => {
   const b = e.target.closest('button');

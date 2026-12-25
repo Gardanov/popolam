@@ -146,7 +146,7 @@ const options = cur => Object.keys(S.symbols).map(c => `<option ${c === cur ? 's
 function expenseSheet(src) {
   const old = src.id ? src : null, back = src.kind === 'transfer';
   const d = { kind: src.kind || 'expense', payer: src.payer || S.me, category: src.category || 'other', mode: src.mode || 'shares',
-    w: Object.fromEntries(S.members.map(m => [m.id, src.weights ? Number(src.weights[m.id] || 0) : 1])) };
+    w: Object.fromEntries(S.members.map(m => [m.id, src.weights ? Number(src.weights[m.id] || 0) : +m.split])) };
   if (d.mode === 'exact') Object.keys(d.w).forEach(k => { d.w[k] = d.w[k] ? plain(d.w[k]) : ''; });
   const many = src.paid && Object.keys(src.paid).length > 1;
   d.paid = many ? Object.fromEntries(S.members.map(m => [m.id, src.paid[m.id] ? plain(src.paid[m.id]) : ''])) : null;
@@ -216,14 +216,14 @@ function expenseSheet(src) {
     }
     if ('many' in x && !d.paid) { d.paid = Object.fromEntries(S.members.map(m => [m.id, ''])); draw(); $('[data-paid]').focus(); }
     if ('even' in x) {
-      const left = rest(d.w), n = S.members.length;
-      S.members.forEach((m, i) => { d.w[m.id] = plain(toMinor(d.w[m.id]) + Math.floor(left / n) + (i < left % n ? 1 : 0)); });
+      const all = S.members.filter(m => m.split), left = rest(d.w), n = all.length;
+      all.forEach((m, i) => { d.w[m.id] = plain(toMinor(d.w[m.id]) + Math.floor(left / n) + (i < left % n ? 1 : 0)); });
       draw();
     }
     if (x.to) { S.members.forEach(m => { d.w[m.id] = m.id === Number(x.to) ? 1 : 0; }); draw(); }
     if (x.tick) { d.w[x.tick] = d.w[x.tick] > 0 ? 0 : 1; draw(); }
     if (x.step) { d.w[x.id] = Math.min(99, Math.max(0, d.w[x.id] + Number(x.step))); draw(); form.querySelector(`[data-id="${x.id}"][data-step="${x.step}"]`).focus(); }
-    if (x.mode && x.mode !== d.mode) { d.mode = x.mode; S.members.forEach(m => { d.w[m.id] = x.mode === 'exact' ? '' : 1; }); draw(); }
+    if (x.mode && x.mode !== d.mode) { d.mode = x.mode; S.members.forEach(m => { d.w[m.id] = x.mode === 'exact' ? '' : +m.split; }); draw(); }
     if ('del' in x) tg.showConfirm(`Удалить «${src.title}»?`, ok => { if (ok) send('delete', { id: old.id }, 'Удалено', b); });
   });
   async function send(action, body, done, btn) {
@@ -256,7 +256,7 @@ function settingsSheet() {
     <div><label for="s-title">Название</label><input class="in" id="s-title" maxlength="60" value="${esc(S.trip.title)}"></div>
     <div><label for="s-cur">Валюта поездки</label><select class="in" id="s-cur">${options(S.trip.currency)}</select><small style="color:var(--soft)">В ней считаются балансы и итоги. При смене прошлые расходы пересчитаются.</small></div>
     <button class="main">Сохранить</button>
-    <fieldset><legend>Участники</legend><div class="parts" style="margin-top:0">${S.members.map(m => `<div class="part"><i class="dot" style="--c:${color(m.id)}"></i><span class="mid"><b>${esc(m.name)}${m.id === S.me ? ' (ты)' : ''}</b>${m.linked ? '' : '<small>Добавлен вручную</small>'}</span>${m.linked || meUsed ? '' : `<button type="button" class="quiet" data-claim="${m.id}">Это я</button>`}</div>`).join('')}</div>
+    <fieldset><legend>На кого делим по умолчанию</legend><div class="parts" style="margin-top:0">${S.members.map(m => `<div class="part"><i class="dot" style="--c:${color(m.id)}"></i><span class="mid"><b>${esc(m.name)}${m.id === S.me ? ' (ты)' : ''}</b>${m.linked ? '' : '<small>Добавлен вручную</small>'}</span>${m.linked || meUsed ? '' : `<button type="button" class="quiet" data-claim="${m.id}">Это я</button>`}<button type="button" class="chip" role="switch" aria-checked="${m.split}" aria-label="${esc(m.name)}: делим по умолчанию" data-share="${m.id}">${m.split ? 'Делим' : 'Не делим'}</button></div>`).join('')}</div>
     <div class="add"><input class="in" id="s-name" maxlength="40" placeholder="Имя друга" aria-label="Имя нового участника"><button type="button" class="quiet" data-add>Добавить</button></div></fieldset>
     ${tg.isVersionAtLeast('8.0') ? '<button type="button" class="quiet" data-home>Добавить иконку на экран «Домой»</button>' : ''}
     ${S.trip.finished || !S.trip.started ? '' : FINISH}
@@ -273,6 +273,7 @@ function settingsSheet() {
     if (!b) return;
     if ('close' in b.dataset) closeSheet();
     if ('add' in b.dataset) go('member', { name: $('#s-name').value }, 'Участник добавлен', true);
+    if (b.dataset.share) go('share', { id: Number(b.dataset.share), on: b.getAttribute('aria-checked') !== 'true' }, 'Сохранено', true);
     if (b.dataset.claim) go('claim', { id: Number(b.dataset.claim) }, 'Готово', true);
     if ('home' in b.dataset) tg.addToHomeScreen();
   });

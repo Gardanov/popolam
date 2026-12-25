@@ -6,7 +6,7 @@ const FRUIT = ['#F4606C', '#FFC02E', '#7CC75B', '#FF9A3D', '#B08CE8', '#6FA8F5']
 const CATS = { food: ['🍽', 'Еда'], grocery: ['🛒', 'Продукты'], transport: ['🚕', 'Транспорт'], home: ['🏠', 'Жильё'],
   flight: ['✈️', 'Перелёт'], fun: ['🎟', 'Развлечения'], shopping: ['🛍', 'Покупки'], other: ['🧾', 'Другое'] };
 const app = document.getElementById('app'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
-const tripCode = new URLSearchParams(location.search).get('trip') || tg.initDataUnsafe.start_param || '';
+let tripCode = new URLSearchParams(location.search).get('trip') || tg.initDataUnsafe.start_param || '';
 let S = null, tab = 'expenses', loading = false;
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -35,6 +35,7 @@ async function call(action, body = {}) {
   const data = await r.json().catch(() => ({ error: 'Сервер недоступен. Повтори через минуту.' }));
   if (!r.ok) throw new Error(data.error || 'Сервер недоступен. Повтори через минуту.');
   S = data;
+  tripCode = S.trip.code;
 }
 
 let toastTimer;
@@ -101,11 +102,26 @@ function balancesView() {
   return `<h2 class="day" style="font-family:inherit">Участники</h2><div class="list">${people}</div>${debts ? `<h2 class="day" style="font-family:inherit">Как рассчитаться</h2>${debts}` : ''}`;
 }
 
+function statsView() {
+  const es = S.expenses.filter(e => e.kind === 'expense');
+  if (!es.length) return '<div class="list empty" style="margin-top:14px"><b>Итогов пока нет</b>Они появятся после первого расхода.</div>';
+  const sum = (key, val) => es.reduce((a, e) => { const k = key(e); a[k] = (a[k] || 0) + val(e); return a; }, {});
+  const cats = Object.entries(sum(e => e.category, e => e.rub)).sort((a, b) => b[1] - a[1]);
+  const curs = Object.entries(sum(e => e.currency, e => e.amount));
+  const days = new Set(es.map(e => e.day)).size;
+  const bar = (rub, c) => `<i class="bar"><i style="width:${Math.max(2, rub * 100 / S.total).toFixed(1)}%;background:${c}"></i></i>`;
+  const row = (pic, name, rub, c) => `<div class="row"><span class="pic ${c ? 'face' : ''}" ${c ? `style="--c:${c}"` : ''} aria-hidden="true">${pic}</span><span class="mid"><b>${name}</b>${bar(rub, c || 'var(--leaf)')}</span><span class="sum">${money(rub)}<small>${Math.round(rub * 100 / S.total)}%</small></span></div>`;
+  return `<h2 class="day" style="font-family:inherit">Всего</h2><div class="list total"><b>${money(S.total)}</b><small>${es.length} ${plural(es.length, 'расход', 'расхода', 'расходов')}, в среднем ${money(Math.round(S.total / days / 100) * 100)} за день с расходами</small>${curs.length > 1 || curs[0][0] !== 'RUB' ? `<small>Оплачено в валютах: ${curs.map(([k, v]) => money(v, k)).join(', ')}</small>` : ''}</div>
+  <h2 class="day" style="font-family:inherit">На что ушло</h2><div class="list stats">${cats.map(([k, v]) => row(CATS[k][0], CATS[k][1], v)).join('')}</div>
+  <h2 class="day" style="font-family:inherit">На кого потрачено</h2><div class="list stats">${S.members.map(m => row(esc([...m.name][0].toUpperCase()), esc(nameOf(m.id)), es.reduce((a, e) => a + (e.parts[m.id] || 0), 0), color(m.id))).join('')}</div>`;
+}
+
 function render() {
-  app.innerHTML = `<header class="top"><h1>${esc(S.trip.title)}</h1><button class="icon-btn" data-act="settings" aria-label="Настройки поездки"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button></header>
+  app.innerHTML = `<header class="top"><h1><button class="trip" data-act="trips" aria-label="Поездка: ${esc(S.trip.title)}. Выбрать другую"><span>${esc(S.trip.title)}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg></button></h1><button class="icon-btn" data-act="settings" aria-label="Настройки поездки"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button></header>
+  ${S.trip.active ? '' : '<div class="other"><p>Расходы из чата сейчас идут в другую поездку.</p><button class="quiet" data-act="activate">Писать сюда</button></div>'}
   <section class="hero">${slice()}<p class="verdict">${verdict()}</p>${S.total ? `<ul class="payers" aria-label="Кто сколько оплатил">${S.members.filter(m => m.paid).map(m => `<li><i class="dot" style="--c:${color(m.id)}"></i>${esc(nameOf(m.id))} ${money(m.paid)}</li>`).join('')}</ul>` : ''}</section>
-  <div class="seg" role="tablist"><button role="tab" aria-selected="${tab === 'expenses'}" data-tab="expenses">Расходы</button><button role="tab" aria-selected="${tab === 'balances'}" data-tab="balances">Балансы</button></div>
-  <main>${tab === 'expenses' ? expensesView() : balancesView()}</main>
+  <div class="seg" role="tablist"><button role="tab" aria-selected="${tab === 'expenses'}" data-tab="expenses">Расходы</button><button role="tab" aria-selected="${tab === 'balances'}" data-tab="balances">Балансы</button><button role="tab" aria-selected="${tab === 'stats'}" data-tab="stats">Итоги</button></div>
+  <main>${{ expenses: expensesView, balances: balancesView, stats: statsView }[tab]()}</main>
   <div class="dock"><button class="main" data-act="new">Добавить расход</button></div>`;
 }
 
@@ -256,12 +272,46 @@ function settingsSheet() {
   openSheet();
 }
 
+function tripsSheet() {
+  sheet.innerHTML = `<form class="form" novalidate><header><h2>Поездки</h2>${CLOSE}</header>
+    <div class="list trips">${S.trips.map(t => `<button type="button" class="row" data-open="${esc(t.code)}" ${t.code === S.trip.code ? 'aria-current="true"' : ''}><span class="mid"><b>${esc(t.title)}</b><small>${t.active ? 'Сюда пишет чат' : 'Не текущая'}</small></span><span class="sum">${money(t.total)}</span></button>`).join('')}</div>
+    <fieldset><legend>Новая поездка</legend><div class="pay"><input class="in name" id="t-title" maxlength="60" autocomplete="off" placeholder="Грузия" aria-label="Название новой поездки"><select class="in" id="t-cur" aria-label="Валюта новой поездки">${options(S.trip.currency)}</select></div>
+    <div class="chips" style="margin-top:10px">${S.members.map(m => `<button type="button" class="chip" role="checkbox" aria-checked="true" ${m.id === S.me ? 'disabled' : ''} data-who="${m.id}">${esc(nameOf(m.id))}</button>`).join('')}</div></fieldset>
+    <p class="err" role="alert"></p><button class="main wide">Начать поездку</button></form>`;
+  const form = sheet.firstElementChild, err = form.querySelector('.err');
+  let busy = false;
+  const go = async (action, body, done) => {
+    if (busy) return;
+    busy = true;
+    try { await call(action, body); tab = 'expenses'; render(); closeSheet(); scrollTo(0, 0); if (done) toast(done); }
+    catch (x) { err.textContent = x.message; }
+    busy = false;
+  };
+  form.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if ('close' in b.dataset) closeSheet();
+    if (b.dataset.open) go('state', { trip: b.dataset.open });
+    if (b.dataset.who) b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true');
+  });
+  form.addEventListener('input', () => { err.textContent = ''; });
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const title = form.querySelector('#t-title').value.trim();
+    if (!title) { err.textContent = 'Напиши название поездки.'; return form.querySelector('#t-title').focus(); }
+    go('newtrip', { title, currency: form.querySelector('#t-cur').value, members: [...form.querySelectorAll('[data-who][aria-checked=true]')].map(b => Number(b.dataset.who)) }, 'Поездка началась');
+  });
+  openSheet();
+}
+
 app.addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.tab) { tab = b.dataset.tab; render(); app.querySelector(`[data-tab="${tab}"]`).focus({ preventScroll: true }); }
   if (b.dataset.act === 'retry') load();
   if (b.dataset.act === 'settings') settingsSheet();
+  if (b.dataset.act === 'trips') tripsSheet();
+  if (b.dataset.act === 'activate') { b.disabled = true; call('activate').then(() => { render(); toast('Чат пишет сюда'); }, x => { b.disabled = false; toast(x.message); }); }
   if (b.dataset.act === 'new') { if (S.members.length < 2) { settingsSheet(); sheet.querySelector('.err').textContent = 'Чтобы делить расходы, добавь друга.'; } else expenseSheet({}); }
   if (b.dataset.edit) expenseSheet(S.expenses.find(x => x.id === Number(b.dataset.edit)));
   if (b.dataset.settle) { const x = S.settle[b.dataset.settle]; expenseSheet({ kind: 'transfer', payer: x.from, weights: { [x.to]: 1 }, amount: x.rub, currency: 'RUB' }); }
